@@ -1,0 +1,482 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "  // 봇 메시지 필터링\n  const body = $input.first().json.body;\n  const event = body.event;\n\n  // bot_id가 있거나 subtype이 bot_message면 무시\n  if (event.bot_id || event.subtype === 'bot_message') {\n    return [];\n  }\n\n  const userId = event.user;\n  const threadTs = event.thread_ts || event.ts;\n  const channelId = event.channel;\n  const messageText = event.text.replace(/<@[A-Z0-9]+>/g, '').trim();\n\n  // UUID 형식 세션 ID 생성\n  function stringToUUID(str) {\n    let hash = 0;\n    for (let i = 0; i < str.length; i++) {\n      const char = str.charCodeAt(i);\n      hash = ((hash << 5) - hash) + char;\n      hash = hash & hash;\n    }\n    const hex = Math.abs(hash).toString(16).padStart(8, '0');\n    const hex2 = Math.abs(hash * 31).toString(16).padStart(4, '0');\n    const hex3 = Math.abs(hash * 37).toString(16).padStart(4, '0');\n    const hex4 = Math.abs(hash * 41).toString(16).padStart(4, '0');\n    const hex5 = Math.abs(hash * 43).toString(16).padStart(12, '0');\n    return `${hex.slice(0,8)}-${hex2.slice(0,4)}-4${hex3.slice(0,3)}-8${hex4.slice(0,3)}-${hex5.slice(0,12)}`;\n  }\n\n  const sessionId = stringToUUID(`slack_${channelId}_${threadTs}`);\n  const isFirstMessage = !event.thread_ts;\n\n  return {\n    userId,\n    threadTs,\n    channelId,\n    messageText,\n    sessionId,\n    isFirstMessage,\n    timestamp: Date.now()\n  };"
+      },
+      "id": "b47d0c2c-46be-4563-bfab-ae58fb794a8f",
+      "name": "전처리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1680,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "  // 유저별 PC 매핑 설정\n  const data = $input.first().json;\n\n  const userPcMapping = {\n    'U08R07QUU06': {\n      host: '192.168.0.4',\n      username: 'parks',\n      credentialName: 'ssh_parks',\n      workDir: 'C:/repo',\n      permissionMode: 'full'\n    },\n    'U09D7SR9GLD': {\n      host: '192.168.0.251',\n      username: 'hendlake',\n      credentialName: 'ssh_hendlake',\n      workDir: 'C:/repo/RentaHero/ClientRentaHero',\n      permissionMode: 'full'\n    },\n    'U06PZ1FA21Z': {\n      host: '192.168.0.199',\n      username: 'thejaemi_dev_01',\n      credentialName: 'ssh_psw',\n      workDir: 'C:/CompanySource/RentaHeroGit/ClientRentaHero',\n      permissionMode: 'full'\n    }\n  };\n\n  // 기본 PC 설정\n  const defaultPc = {\n    host: '192.168.1.100',\n    username: 'default',\n    credentialName: 'SSH_PC_DEFAULT',\n    workDir: 'C:\\\\workspace',\n    permissionMode: 'full'\n  };\n\n  const pcConfig = userPcMapping[data.userId] || defaultPc;\n\n  return {\n    ...data,\n    pcConfig\n  };"
+      },
+      "id": "522a97d0-2c2a-4c4c-98bd-579e92102ee9",
+      "name": "유저-PC 매핑",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1460,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude CLI 명령어 생성\n  const data = $input.first().json;\n  const sessionId = data.sessionId;\n  const isFirstMessage = data.isFirstMessage;\n  const message = data.messageText\n      .replace(/\\\\/g, '\\\\\\\\')\n      .replace(/\"/g, '\\\\\"')\n      .replace(/`/g, '\\\\`')\n      .replace(/\\$/g, '\\\\$');\n\n  const permissionMode = data.pcConfig.permissionMode || 'full';\n\n  // 세션 옵션: 첫 메시지면 --session-id, 이후면 --resume\n  const sessionOption = isFirstMessage\n      ? `--session-id \"${sessionId}\"`\n      : `--resume \"${sessionId}\"`;\n\n  let claudeCmd;\n  switch (permissionMode) {\n      case 'full':\n          claudeCmd = `claude --dangerously-skip-permissions ${sessionOption} -p \"${message}\"`;\n          break;\n      case 'limited':\n          claudeCmd = `claude --allowedTools \"View,Edit,Write\" ${sessionOption} -p \"${message}\"`;\n          break;\n      case 'readonly':\n          claudeCmd = `claude --allowedTools \"View\" ${sessionOption} -p \"${message}\"`;\n          break;\n      default:\n          claudeCmd = `claude --dangerously-skip-permissions ${sessionOption} -p \"${message}\"`;\n  }\n\n  // PowerShell: chcp 후 ; 로 연결\n  const command = `chcp 65001 | Out-Null; ${claudeCmd}`;\n\n  return {\n    ...data,\n    command\n  };"
+      },
+      "id": "c8c6cfa3-bb0e-4d52-a31d-7178e28249cc",
+      "name": "명령어 생성",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1240,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sshOutput = $input.first().json.stdout || '';\nconst previousData = $('전처리').first().json;\n\n// Claude CLI 출력 정리\nlet response = sshOutput.trim();\n\n// 빈 응답 처리\nif (!response) {\n  response = '응답을 받지 못했습니다. 다시 시도해 주세요.';\n}\n\n// 길이 기준 (Slack 제한 4000자, 여유있게 3500)\nconst MAX_LENGTH = 3500;\nconst isLongResponse = response.length > MAX_LENGTH;\n\nif (isLongResponse) {\n  // 긴 응답: 요약 + 전체 내용\n  const summary = response.substring(0, 500).trim() + '...';\n  return {\n    channel: previousData.channelId,\n    thread_ts: previousData.threadTs,\n    isLongResponse: true,\n    summary: `📋 **응답 미리보기:**\\n${summary}\\n\\n📎 전체 응답은 아래 파일을 확인하세요.`,\n    fullContent: response,\n    filename: `claude_response_${Date.now()}.md`,\n    sessionId: previousData.sessionId\n  };\n} else {\n  // 짧은 응답: 그대로 전송\n  return {\n    channel: previousData.channelId,\n    thread_ts: previousData.threadTs,\n    isLongResponse: false,\n    text: response,\n    sessionId: previousData.sessionId\n  };\n}"
+      },
+      "id": "36595b5e-2fa5-48bd-b4d0-525d9cd24c52",
+      "name": "응답 처리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack-claude",
+        "options": {}
+      },
+      "id": "27775221-3340-468c-af4f-2329759b9455",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        -1880,
+        -40
+      ],
+      "webhookId": "b775803d-d5b2-46fb-8943-cbf3e86c261a"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": "={{ $json.channel }}",
+        "text": "={{ $json.text }}",
+        "otherOptions": {
+          "thread_ts": {
+            "replyValues": {
+              "thread_ts": "={{ $json.thread_ts }}"
+            }
+          }
+        }
+      },
+      "id": "b296c9ba-3ef2-43c9-9074-f30c57f3e441",
+      "name": "Slack 답장",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [
+        -220,
+        80
+      ],
+      "webhookId": "3da2678f-ca95-49df-9e2a-90114910cf62",
+      "credentials": {
+        "slackApi": {
+          "id": "Y8SYiWIUeO6K1cGq",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.userId }}",
+                    "rightValue": "U08R07QUU06",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "baf6351a-d56a-4be8-b1fc-1c88791852e2"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "eafc7a27-f5dd-4e43-a71d-0fce0e5428d4",
+                    "leftValue": "={{ $json.userId }}",
+                    "rightValue": "U09D7SR9GLD",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "64782afb-c913-4bd3-9e5e-1de1a8ff3c7b",
+                    "leftValue": "={{ $json.userId }}",
+                    "rightValue": "U06PZ1FA21Z",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -1040,
+        -40
+      ],
+      "id": "ba6d0f84-99b2-40df-a66b-5baee94e5033",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "30810259-cf17-4006-a3c2-703c2e720acd",
+      "name": "SSH (parks)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        -200
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "J7BKLGvNBaEyq7gi",
+          "name": "ssh_parks"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "a469b34a-4735-4c20-9f8c-4867522b6758",
+      "name": "SSH (hendlake)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        -20
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "KmDg7PLH19n6EBIo",
+          "name": "ssh_hendlake"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "df8cb692-fef5-4c38-9704-20bf904c2c16",
+      "name": "SSH (psw)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        200
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "4DfhFebUZTmK6Aek",
+          "name": "ssh_psw"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.isLongResponse }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    },
+                    "id": "long-response-check"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ee61c33b-551f-4a3c-a9d0-78bf46ec2a69",
+                    "leftValue": "={{ $json.isLongResponse }}",
+                    "rightValue": false,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -440,
+        -40
+      ],
+      "id": "a00a08f8-e198-4fde-bb7a-2989842c4189",
+      "name": "응답 길이 확인"
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileContent": "={{ $json.fullContent }}",
+        "options": {
+          "fileName": "={{ $json.filename }}",
+          "initialComment": "={{ $json.summary }}"
+        }
+      },
+      "id": "9c47d14b-7e44-4fe6-8abd-8e6ef444627b",
+      "name": "Slack 파일 업로드",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [
+        -220,
+        -140
+      ],
+      "webhookId": "59395759-3008-49f2-b1d0-fce674b8b6dd",
+      "credentials": {
+        "slackApi": {
+          "id": "Y8SYiWIUeO6K1cGq",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "전처리": {
+      "main": [
+        [
+          {
+            "node": "유저-PC 매핑",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "유저-PC 매핑": {
+      "main": [
+        [
+          {
+            "node": "명령어 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "명령어 생성": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "응답 처리": {
+      "main": [
+        [
+          {
+            "node": "응답 길이 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "응답 길이 확인": {
+      "main": [
+        [
+          {
+            "node": "Slack 파일 업로드",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack 답장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "전처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "SSH (parks)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SSH (hendlake)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SSH (psw)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (parks)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (hendlake)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (psw)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "532fa105-72b2-46de-9f38-d3f3213bd8dd",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2e0762b137d65aea7e5579c930b4ba5ed2529d84ae8547223d64c7974ce050bb"
+  },
+  "id": "IvEw2tQ3xtVDITPE",
+  "tags": []
+}

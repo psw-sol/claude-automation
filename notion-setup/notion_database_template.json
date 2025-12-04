@@ -1,0 +1,54 @@
+{
+  "description": "Notion Database 속성 템플릿 - Notion API로 생성 시 사용",
+  "parent": {
+    "type": "page_id",
+    "page_id": "YOUR_PARENT_PAGE_ID"
+  },
+  "title": [
+    {
+      "type": "text",
+      "text": {
+        "content": "Claude 요청"
+      }
+    }
+  ],
+  "properties": {
+    "Name": {
+      "title": {}
+    },
+    "Request": {
+      "rich_text": {}
+    },
+    "Status": {
+      "select": {
+        "options": [
+          { "name": "대기중", "color": "gray" },
+          { "name": "처리중", "color": "yellow" },
+          { "name": "완료", "color": "green" },
+          { "name": "오류", "color": "red" }
+        ]
+      }
+    },
+    "Response": {
+      "rich_text": {}
+    },
+    "User": {
+      "people": {}
+    },
+    "SessionId": {
+      "rich_text": {}
+    },
+    "CreatedAt": {
+      "created_time": {}
+    },
+    "ProcessedAt": {
+      "date": {}
+    },
+    "WorkDir": {
+      "rich_text": {}
+    },
+    "ErrorMessage": {
+      "rich_text": {}
+    }
+  }
+}

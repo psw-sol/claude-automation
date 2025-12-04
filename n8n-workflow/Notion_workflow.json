@@ -1,0 +1,630 @@
+{
+  "name": "My workflow 2",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "beb639d6-57e5-4f01-9e11-b5e0a9ec23bb",
+      "name": "1분마다 실행",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -1860,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "=2befbd6c-e954-80c5-a24a-cfcc9089146d",
+          "mode": ""
+        },
+        "limit": 1,
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "대기중"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "632af125-47ae-4b25-8d5c-5db7772d33fe",
+      "name": "대기중 요청 조회",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        -1320,
+        160
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "7oyv9jNyAzF9rwJ0",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Notion 페이지 데이터 전처리\nconst pages = $input.all();\nconst results = [];\n\nfor (const item of pages) {\n  const page = item.json;\n    \n  // Request 텍스트 추출\n  const requestText = page.property_request || '';\n  if (!requestText) continue; // 빈 요청은 건너뛰기\n  \n  // SessionId 생성 또는 기존 값 사용\n  let sessionId = page.property_session_id || '';\n  if (!sessionId) {\n    // 새 세션 ID 생성 (UUID 형식)\n    const pageIdClean = page.id.replace(/-/g, '');\n    sessionId = `${pageIdClean.slice(0,8)}-${pageIdClean.slice(8,12)}-4${pageIdClean.slice(13,16)}-8${pageIdClean.slice(17,20)}-${pageIdClean.slice(20,32)}`;\n  }\n    \n  results.push({\n    source: 'notion',\n    pageId: page.id,\n    messageText: requestText,\n    sessionId: sessionId,\n    isFirstMessage: page.property_session_id === '',\n    timestamp: Date.now()\n  });\n}\n\nreturn results;"
+      },
+      "id": "de72a0f4-5ca6-4449-8917-8cbbe7ef6d72",
+      "name": "Notion 전처리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $json.pageId }}",
+          "mode": "id"
+        },
+        "simple": "={{ true }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "=Status|select",
+              "selectValue": "처리중"
+            },
+            {
+              "key": "SessionId|rich_text",
+              "textContent": "={{ $json.sessionId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "21042675-6b6e-4de8-a66c-10893332058d",
+      "name": "상태: 처리중",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        -880,
+        160
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "7oyv9jNyAzF9rwJ0",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 유저별 PC 매핑 설정\nconst data = $input.first().json;\n\nconst userPcMapping = {\n  '박상욱': {\n    host: '192.168.0.4',\n    username: 'parks',\n    credentialName: 'ssh_parks',\n    workDir: 'C:/repo',\n    permissionMode: 'full'\n  },\n  '한상우': {\n    host: '192.168.0.251',\n    username: 'hendlake',\n    credentialName: 'ssh_hendlake',\n    workDir: 'C:/repo/RentaHero/ClientRentaHero',\n    permissionMode: 'full'\n  },\n  '박성우': {\n    host: '192.168.0.199',\n    username: 'thejaemi_dev_01',\n    credentialName: 'ssh_psw',\n    workDir: 'C:/CompanySource/RentaHeroGit/ClientRentaHero',\n    permissionMode: 'full'\n  }\n};\n\nconst defaultPc = {\n  host: '192.168.0.4',\n  username: 'parks',\n  credentialName: 'ssh_parks',\n  workDir: 'C:/repo',\n  permissionMode: 'full'\n};\n\nlet pcConfig = userPcMapping[data.property_user] || defaultPc;\n\n// Notion에서 WorkDir 지정한 경우 오버라이드\nif (data.workDir) {\n  pcConfig = { ...pcConfig, workDir: data.workDir };\n}\n\nreturn {\n  ...data,\n  pcConfig\n};"
+      },
+      "id": "b9841823-cc5e-45d0-8907-8351acd490c4",
+      "name": "유저-PC 매핑",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claude CLI 명령어 생성\nconst data = $input.first().json;\nconst sessionId = data.property_session_id\nconst isFirstMessage = $('Notion 전처리').first().json.isFirstMessage\nconst message = data.property_request\n    .replace(/\\\\/g, '\\\\\\\\')\n    .replace(/\"/g, '\\\\\"')\n    .replace(/`/g, '\\\\`')\n    .replace(/\\$/g, '\\\\$');\n\nconst permissionMode = data.pcConfig.permissionMode || 'full';\n\n// 세션 옵션: 첫 메시지면 --session-id, 이후면 --resume\nconst sessionOption = isFirstMessage\n    ? `--session-id \"${sessionId}\"`\n    : `--resume \"${sessionId}\"`;\n\nlet claudeCmd;\nswitch (permissionMode) {\n    case 'full':\n        claudeCmd = `claude --dangerously-skip-permissions ${sessionOption} -p \"${message}\"`;\n        break;\n    case 'limited':\n        claudeCmd = `claude --allowedTools \"View,Edit,Write\" ${sessionOption} -p \"${message}\"`;\n        break;\n    case 'readonly':\n        claudeCmd = `claude --allowedTools \"View\" ${sessionOption} -p \"${message}\"`;\n        break;\n    default:\n        claudeCmd = `claude --dangerously-skip-permissions ${sessionOption} -p \"${message}\"`;\n}\n\n// PowerShell: chcp 후 ; 로 연결\nconst command = `chcp 65001 | Out-Null; ${claudeCmd}`;\n\nreturn {\n  ...data,\n  command\n};"
+      },
+      "id": "0c6032b0-8580-4d95-b697-12385f8ec5a3",
+      "name": "명령어 생성",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -440,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.property_user }}",
+                    "rightValue": "박상욱",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "user-parks"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "parks"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.property_user }}",
+                    "rightValue": "한상우",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "user-hendlake"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "hendlake"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.property_user }}",
+                    "rightValue": "박성우",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "user-psw"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "psw"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -220,
+        160
+      ],
+      "id": "92e8e6ea-e6ac-4da3-a3ea-749af8498bac",
+      "name": "유저별 SSH"
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "6fc28186-be6d-4f63-b7df-52f5421d77b9",
+      "name": "SSH (parks)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "J7BKLGvNBaEyq7gi",
+          "name": "ssh_parks"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "d5c3bf25-fac1-472f-b5f6-062594471acf",
+      "name": "SSH (hendlake)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "KmDg7PLH19n6EBIo",
+          "name": "ssh_hendlake"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "04fc5779-5840-431f-bb29-9c193eb17fd5",
+      "name": "SSH (psw)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        0,
+        320
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "4DfhFebUZTmK6Aek",
+          "name": "ssh_psw"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "command": "={{ $json.command }}",
+        "cwd": "={{ $json.pcConfig.workDir }}"
+      },
+      "id": "d9b86923-6ef4-414b-93dc-62a02c81cd75",
+      "name": "SSH (default)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "J7BKLGvNBaEyq7gi",
+          "name": "ssh_parks"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const sshOutput = $input.first().json.stdout || '';\nconst sshError = $input.first().json.stderr || '';\nconst previousData = $('명령어 생성').first().json;\n\n// Claude CLI 출력 정리\nlet response = sshOutput.trim();\nlet isError = false;\nlet errorMessage = '';\n\n// 에러 처리\nif (!response && sshError) {\n  response = '오류가 발생했습니다.';\n  errorMessage = sshError.substring(0, 500);\n  isError = true;\n}\n\nif (!response) {\n  response = '응답을 받지 못했습니다. 다시 시도해 주세요.';\n  isError = true;\n}\n\n// Notion rich_text 제한 (2000자)\nconst MAX_LENGTH = 2000;\nlet truncated = false;\nif (response.length > MAX_LENGTH) {\n  response = response.substring(0, MAX_LENGTH) + '\\n\\n... (응답이 잘렸습니다. 전체 내용은 Claude 세션에서 확인하세요)';\n  truncated = true;\n}\n\nreturn {\n  pageId: previousData.pageId,\n  response: response,\n  isError: isError,\n  errorMessage: errorMessage,\n  truncated: truncated,\n  sessionId: previousData.sessionId\n};"
+      },
+      "id": "5de0bbd9-f9db-4a4c-89b4-9a3b03d2e886",
+      "name": "응답 처리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "update",
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $('대기중 요청 조회').item.json.id }}",
+          "mode": "id"
+        },
+        "simple": "={{ true }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Status|select",
+              "selectValue": "완료"
+            },
+            {
+              "key": "Response|rich_text",
+              "textContent": "={{ $json.response }}"
+            },
+            {
+              "key": "ProcessedAt|date"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9fc5f196-04ec-4c8e-b13d-88d53e32b2f5",
+      "name": "Notion 응답 업데이트",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        160
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": "7oyv9jNyAzF9rwJ0",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "2befbd6c-e954-80c5-a24a-cfcc9089146d",
+          "mode": "id"
+        },
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Status|select",
+              "condition": "equals",
+              "selectValue": "처리중"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1fb8c5d8-0341-4b90-b6d9-6f2c802e5365",
+      "name": "대기중 요청 조회1",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        -1660,
+        260
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "notionApi": {
+          "id": "7oyv9jNyAzF9rwJ0",
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "58ce03d7-7235-4210-ba20-a6fb1f0814e3",
+              "leftValue": "={{$json.id}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1500,
+        260
+      ],
+      "id": "38ebd2d4-f58c-43e5-8627-8814f6e6bc07",
+      "name": "If"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "1분마다 실행": {
+      "main": [
+        [
+          {
+            "node": "대기중 요청 조회1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대기중 요청 조회": {
+      "main": [
+        [
+          {
+            "node": "Notion 전처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion 전처리": {
+      "main": [
+        [
+          {
+            "node": "상태: 처리중",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "상태: 처리중": {
+      "main": [
+        [
+          {
+            "node": "유저-PC 매핑",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "유저-PC 매핑": {
+      "main": [
+        [
+          {
+            "node": "명령어 생성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "명령어 생성": {
+      "main": [
+        [
+          {
+            "node": "유저별 SSH",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "유저별 SSH": {
+      "main": [
+        [
+          {
+            "node": "SSH (parks)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SSH (hendlake)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SSH (psw)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SSH (default)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (parks)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (hendlake)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (psw)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SSH (default)": {
+      "main": [
+        [
+          {
+            "node": "응답 처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "응답 처리": {
+      "main": [
+        [
+          {
+            "node": "Notion 응답 업데이트",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "대기중 요청 조회1": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "대기중 요청 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "cff5159b-11e1-4481-a022-256486dab762",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "2e0762b137d65aea7e5579c930b4ba5ed2529d84ae8547223d64c7974ce050bb"
+  },
+  "id": "bGf31V1spjUxiYuP",
+  "tags": []
+}
